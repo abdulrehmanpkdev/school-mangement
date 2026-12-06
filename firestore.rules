@@ -1,0 +1,281 @@
+rules_version = '2';
+
+// =====================================================================
+// Institution Manager - COMPLETE Firestore security rules (Module 2 owns
+// this file; later modules never rewrite it).
+//
+// Key ideas
+//  - The OWNER's uid IS the schoolId, so "is owner of school s" is simply
+//    request.auth.uid == s (no extra read needed).
+//  - Teachers/staff/parents are identified through their /users/{uid}
+//    document (schoolId, role, assignedClassIds, linkedStudentIds).
+//  - Every rule is scoped by schoolId: nobody can touch another
+//    institution's data.
+//  - NOTE: get() sees the state BEFORE a batch; getAfter() sees it after.
+//    School setup is a batch that creates the owner's users doc and school
+//    together, so school-level rules use the uid == schoolId test.
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ----------------------------- helpers -----------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userPath());
+    }
+
+    function me() {
+      return get(userPath()).data;
+    }
+
+    function myRole() {
+      return me().role;
+    }
+
+    function mySchool() {
+      return me().get('schoolId', '');
+    }
+
+    function isActiveUser() {
+      return me().get('isActive', true) != false;
+    }
+
+    // Owner of school s: the owner's uid is the schoolId.
+    function isOwnerOf(s) {
+      return isSignedIn() && request.auth.uid == s;
+    }
+
+    // Any active member (teacher/staff/parent) of school s.
+    function inSchool(s) {
+      return hasProfile() && mySchool() == s && isActiveUser();
+    }
+
+    function isTeacherOf(s) {
+      return inSchool(s) && myRole() == 'teacher';
+    }
+
+    function isParentOf(s) {
+      return inSchool(s) && myRole() == 'parent';
+    }
+
+    // owner | teacher | staff
+    function isStaffRole(s) {
+      return isOwnerOf(s) || (inSchool(s) && myRole() in ['teacher', 'staff']);
+    }
+
+    // owner | teacher
+    function canManage(s) {
+      return isOwnerOf(s) || isTeacherOf(s);
+    }
+
+    function isLinked(studentId) {
+      return studentId in me().get('linkedStudentIds', []);
+    }
+
+    function teachesClass(classId) {
+      return classId in me().get('assignedClassIds', []);
+    }
+
+    // Keys that changed between the stored and the incoming document.
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ------------------------------ users ------------------------------
+    match /users/{userId} {
+      // Own document; the owner reads users of their own school (the list
+      // query must filter by schoolId == the owner's uid).
+      allow read: if isSignedIn() &&
+        (request.auth.uid == userId || isOwnerOf(resource.data.schoolId));
+
+      allow create: if isSignedIn() && (
+        // (a) a new owner creates their own document
+        (request.auth.uid == userId
+          && request.resource.data.role == 'owner'
+          && request.resource.data.schoolId == userId)
+        // (b) the owner creates teacher/staff users for their own school
+        || (isOwnerOf(request.resource.data.schoolId)
+          && request.resource.data.role in ['teacher', 'staff'])
+        // (c) owner/teacher creates parent users for their own school
+        || (request.resource.data.role == 'parent'
+          && canManage(request.resource.data.schoolId)
+          && request.resource.data.get('linkedStudentIds', []).size() <= 6)
+      );
+
+      allow update: if isSignedIn() && (
+        // a user may change ONLY their own push token / push toggle
+        (request.auth.uid == userId
+          && changedKeys().hasOnly(['fcmToken', 'pushEnabled']))
+        // the owner manages teacher/staff of their school (never role/schoolId)
+        || (isOwnerOf(resource.data.schoolId)
+          && resource.data.role in ['teacher', 'staff']
+          && changedKeys().hasOnly(['assignedClassIds', 'isActive', 'name', 'phone']))
+        // owner/teacher may only change linkedStudentIds on parent users
+        || (canManage(resource.data.schoolId)
+          && resource.data.role == 'parent'
+          && changedKeys().hasOnly(['linkedStudentIds']))
+      );
+
+      allow delete: if isSignedIn() && (
+        (canManage(resource.data.schoolId) && resource.data.role == 'parent')
+        || (isOwnerOf(resource.data.schoolId)
+          && resource.data.role in ['teacher', 'staff'])
+      );
+    }
+
+    // ------------------------ parent ID prefixes ------------------------
+    // /parent_prefixes/{ABC}: claimed once per institution at setup so two
+    // institutions never share a Parent ID prefix. Creating is allowed only
+    // when the document does not exist (updates are denied).
+    match /parent_prefixes/{prefix} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && prefix.matches('[A-Z]{3}')
+        && request.resource.data.schoolId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ----------------------------- schools -----------------------------
+    match /schools/{s} {
+      // Members of the institution (including parents, for its name).
+      allow read: if isSignedIn() && (isOwnerOf(s) || inSchool(s));
+
+      // Setup: owner only, always starts as a trial of at most ~45 days
+      // (client clock tolerance). The developer extends it in the console.
+      allow create: if isOwnerOf(s)
+        && request.resource.data.subscriptionStatus == 'trial'
+        && request.resource.data.activeUntil <= request.time + duration.value(45, 'd');
+
+      // The owner cannot edit subscription fields or the Parent ID prefix.
+      allow update: if isOwnerOf(s)
+        && !changedKeys().hasAny(['subscriptionStatus', 'activeUntil', 'parentIdPrefix']);
+
+      allow delete: if false;
+
+      // ---------------------------- students ----------------------------
+      match /students/{studentId} {
+        allow read: if isStaffRole(s) || (isParentOf(s) && isLinked(studentId));
+        allow create, delete: if isOwnerOf(s);
+        // A teacher may only link the parent account (Module 4A sync).
+        allow update: if isOwnerOf(s)
+          || (isTeacherOf(s) && changedKeys().hasOnly(['linkedParentUserId']));
+      }
+
+      // ------------------------- student summaries -------------------------
+      match /student_summaries/{studentId} {
+        allow read: if isStaffRole(s) || (isParentOf(s) && isLinked(studentId));
+        allow write: if canManage(s);
+      }
+
+      // ------------------------- parent credentials -------------------------
+      // Plain-text parent ID + password: owner/teacher only. Never parents.
+      match /parent_credentials/{studentId} {
+        allow read, write: if canManage(s);
+      }
+
+      // ------------------------------ classes ------------------------------
+      match /classes/{classId} {
+        allow read: if isStaffRole(s) || isParentOf(s);
+        allow create, delete: if isOwnerOf(s);
+        // A teacher may only bump workingDays on one of their own classes.
+        allow update: if isOwnerOf(s)
+          || (isTeacherOf(s) && teachesClass(classId)
+              && changedKeys().hasOnly(['workingDays']));
+      }
+
+      // ---------------------------- attendance ----------------------------
+      // One document per class per day: {YYYY-MM-DD}_{classId}. Parents have
+      // no access (the document contains other children).
+      match /attendance/{attendanceId} {
+        allow read: if isStaffRole(s);
+        allow create: if isOwnerOf(s)
+          || (isTeacherOf(s) && teachesClass(request.resource.data.classId));
+        allow update: if isOwnerOf(s)
+          || (isTeacherOf(s) && teachesClass(resource.data.classId) && (
+               // unlocked day: normal edits
+               resource.data.get('isLocked', false) == false
+               // locked day: only the push-retry bookkeeping may change
+               || changedKeys().hasOnly(['pendingPushIds', 'hasPendingPush'])
+             ));
+        allow delete: if false;
+      }
+
+      // ------------------------------- fees -------------------------------
+      match /fees/{feeId} {
+        allow read: if isStaffRole(s)
+          || (isParentOf(s) && isLinked(resource.data.studentId));
+        allow create, update: if canManage(s);
+        allow delete: if isOwnerOf(s);
+      }
+
+      // ------------------------------- exams -------------------------------
+      match /exams/{examId} {
+        allow read: if isStaffRole(s) || isParentOf(s);
+        allow create, update: if canManage(s);
+        allow delete: if isOwnerOf(s);
+      }
+
+      // ------------------------------ results ------------------------------
+      // Parents only see PUBLISHED results of their own children, so a parent
+      // query must include studentId == X AND published == true.
+      match /results/{resultId} {
+        allow read: if isStaffRole(s)
+          || (isParentOf(s) && isLinked(resource.data.studentId)
+              && resource.data.published == true);
+        allow create: if isOwnerOf(s)
+          || (isTeacherOf(s) && teachesClass(request.resource.data.classId));
+        allow update: if isOwnerOf(s)
+          || (isTeacherOf(s) && teachesClass(resource.data.classId) && (
+               resource.data.get('isLocked', false) == false
+               // finalize & publish may touch locked results
+               || changedKeys().hasOnly(['published', 'position'])
+             ));
+        allow delete: if isOwnerOf(s);
+      }
+
+      // ------------------------ staff and salaries ------------------------
+      // Owner only (CNIC and salary data). A teacher may read their own staff
+      // record only.
+      match /staff/{staffId} {
+        allow read: if isOwnerOf(s)
+          || (isTeacherOf(s) && resource.data.get('userId', '') == request.auth.uid);
+        allow write: if isOwnerOf(s);
+      }
+
+      match /salaries/{salaryId} {
+        allow read, write: if isOwnerOf(s);
+      }
+
+      // ------------------------------- stats -------------------------------
+      // Counters are incremented by owner AND teacher actions.
+      match /stats/{docId} {
+        allow read: if isStaffRole(s);
+        allow write: if canManage(s);
+      }
+
+      match /stats_monthly/{monthId} {
+        allow read: if isStaffRole(s);
+        allow write: if canManage(s);
+      }
+
+      // -------------------------- notifications log --------------------------
+      // IDs, type, channel and counts only (never message text). The Vercel
+      // push server writes with the Admin SDK, which bypasses these rules.
+      match /notifications_log/{logId} {
+        allow read: if isOwnerOf(s);
+        allow create: if canManage(s);
+        allow update, delete: if false;
+      }
+    }
+
+    // Everything else is denied by default.
+  }
+}

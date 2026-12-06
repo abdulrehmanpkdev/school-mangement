@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "567650111823",
+    "project_id": "schoo-a338a",
+    "storage_bucket": "schoo-a338a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:567650111823:android:e06effeddf4157ed51753a",
+        "android_client_info": {
+          "package_name": "com.example.sms_system"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCkpf4NGrSVGzJ3GL_MNRPgaz0GwySjYyY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

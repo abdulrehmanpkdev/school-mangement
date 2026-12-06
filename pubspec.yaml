@@ -1,0 +1,83 @@
+name: sms_system
+description: "Institution management app for schools, colleges and academies."
+# Prevents accidental publishing to pub.dev. Remove this line only if you
+# really want to publish the package.
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.7.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # Firebase (free Spark plan: Firestore + Auth + FCM only)
+  firebase_core: ^3.0.0
+  firebase_auth: ^5.0.0
+  cloud_firestore: ^5.0.0
+  firebase_messaging: ^15.0.0     # Android/iOS only; safe no-op on Windows
+  # REMOVED: firebase_storage, cloud_functions (not used in v3)
+
+  # Calls the Vercel push sender (Module 4A)
+  http: ^1.2.0
+
+  # State management
+  provider: ^6.1.0
+
+  # Navigation
+  go_router: ^14.0.0
+
+  # PDF generation + files
+  pdf: ^3.10.8
+  printing: ^5.12.0
+  path_provider: ^2.1.0
+  csv: ^6.0.0
+
+  # Charts (dashboard and reports)
+  fl_chart: ^0.68.0
+
+  # Localization (English + Urdu)
+  easy_localization: ^3.0.7
+
+  # Free WhatsApp + sharing + connectivity
+  url_launcher: ^6.3.0
+  share_plus: ^10.0.0
+  connectivity_plus: ^6.0.0
+
+  # Desktop (Windows)
+  window_manager: ^0.3.9
+
+  # Utilities
+  intl: 0.20.3
+  uuid: ^4.4.0
+  flutter_svg: ^2.0.10
+  shimmer: ^3.0.0
+
+  cupertino_icons: ^1.0.8
+  # REMOVED: image_picker, cached_network_image (no photo uploads)
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Module 2 added assets/translations/en.json and ur.json (easy_localization).
+  assets:
+    - assets/translations/
+
+  # Uncomment AFTER adding the font files, otherwise the build fails:
+  #
+  # fonts:
+  #   - family: NotoNaskhArabic     # Urdu text inside PDFs (Modules 4B, 6)
+  #     fonts:
+  #       - asset: assets/fonts/NotoNaskhArabic-Regular.ttf
+  #       - asset: assets/fonts/NotoNaskhArabic-Bold.ttf
+  #         weight: 700

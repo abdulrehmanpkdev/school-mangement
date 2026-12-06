@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "firebase deploy --only firestore:rules,firestore:indexes": "schoo-a338a",
+    "firebase deploy        --only firestore:rules,firestore:indexes": "schoo-a338a"
+  },
+  "targets": {},
+  "etags": {}
+}
